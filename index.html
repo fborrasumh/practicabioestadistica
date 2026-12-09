@@ -458,6 +458,10 @@ h3.pb-h3{display:block;margin:0;font:700 16px var(--display)}
 .fa-idea a{color:#E8EEF4;text-decoration:underline}
 .pb-pausa-ico{background:#E3EEF8;color:#1F6FB2}
 .btn[hidden]{display:none!important}
+.pb-cod{font:600 10.5px var(--mono);font-style:normal;white-space:nowrap}
+.pb-q .pb-cod{margin-top:2px}
+.pb-cod-coincide{color:var(--forjado)}.pb-cod-coincide_sin_formato{color:#1F6FB2}.pb-cod-no_aparece{color:var(--aviso)}.pb-cod-error{color:#8A3617}.pb-cod-vacio{color:var(--gris)}
+.pb-codres{white-space:nowrap}.pb-leyenda{margin-top:8px}
 </style></head>
 <body>
 <svg style="display:none" aria-hidden="true">
@@ -577,7 +581,7 @@ h3.pb-h3{display:block;margin:0;font:700 16px var(--display)}
       <div class="card pb-resp pb-o4">
         <h3 class="pb-h3">Tu respuesta</h3>
         <div class="field"><label for="qResp" id="qRespLbl"></label><input type="text" id="qResp" inputmode="decimal" autocomplete="off"></div>
-        <p class="help">Admite coma o punto decimal. Comprueba bien la respuesta: al confirmar pasarás a la siguiente pregunta y no podrás volver.</p>
+        <p class="help">Admite coma o punto decimal. Tu código debe mostrar el resultado con <code>print(f"solucion={resultado}")</code> y lo que escribas aquí tiene que coincidir. Al confirmar pasarás a la siguiente pregunta y no podrás volver.</p>
         <div class="actions"><button class="btn btn-primary" id="btnConfirma" type="button"><svg class="i"><use href="#i-check"/></svg>Confirmar y pasar</button><button class="btn btn-ghost" id="btnBlanco" type="button">Dejar en blanco</button></div>
       </div>
     </div>
@@ -1713,7 +1717,29 @@ function esCorrecta(resp, ref, dec) {
   return Math.abs(x - ref) <= Math.max(1.01 * Math.pow(10, -dec), 0.001 * Math.abs(ref));
 }
 
-if (typeof module !== 'undefined') module.exports = {BANCO_VERSION, PLANTILLAS, EXAMENES, Rng, hash32, nombreFichero, claveEstudiante, semillaExamen, generaPregunta, generaExamen, leeNumero, esCorrecta};
+/* ── comprobación del código del estudiante al corregir (no cambia la nota: es un aviso) ──
+   El estudiante debe terminar su código con print(f"solucion={resultado}"). */
+function codigoVacio(codigo, datos) {
+  let c = String(codigo || '');
+  if (datos && c.startsWith(datos)) c = c.slice(datos.length);
+  return !c.split('\n').some(l => l.trim() && !l.trim().startsWith('#'));
+}
+function valorImpreso(salida) {
+  const m = [...String(salida || '').matchAll(/solucion\s*=\s*([-+]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:e[-+]?\d+)?)/gi)];
+  return m.length ? leeNumero(m[m.length - 1][1]) : null;
+}
+const numerosEn = salida => [...String(salida || '').matchAll(/[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi)].map(m => +m[0]);
+/* estados: blanco · vacio · error · coincide · coincide_sin_formato (no imprimió «solucion=» pero el número sale) · no_aparece */
+function estadoCodigo({codigo, datos, respuesta, dec, salida, error}) {
+  if (respuesta === null || respuesta === undefined || String(respuesta).trim() === '') return {estado: 'blanco', impreso: null};
+  if (codigoVacio(codigo, datos)) return {estado: 'vacio', impreso: null};
+  if (error) return {estado: 'error', impreso: null};
+  const v = valorImpreso(salida);
+  if (v !== null) return {estado: esCorrecta(respuesta, v, dec) ? 'coincide' : 'no_aparece', impreso: v};
+  return {estado: numerosEn(salida).some(x => esCorrecta(respuesta, x, dec)) ? 'coincide_sin_formato' : 'no_aparece', impreso: null};
+}
+
+if (typeof module !== 'undefined') module.exports = {codigoVacio, valorImpreso, estadoCodigo, BANCO_VERSION, PLANTILLAS, EXAMENES, Rng, hash32, nombreFichero, claveEstudiante, semillaExamen, generaPregunta, generaExamen, leeNumero, esCorrecta};
 
 /* ══ nucleo.js — huellas, sello del fichero de entrega y motor de Python (Pyodide en un Web Worker).
    Todo se calcula en el navegador; no hay servidor. ══ */
@@ -1758,7 +1784,12 @@ def _figs():
         plt.close('all')
     return out
 
-def run_user(code):
+def _cierra():
+    plt = sys.modules.get('matplotlib.pyplot')
+    if plt is not None: plt.close('all')
+    return []
+
+def run_user(code, figs=True):
     """Ejecuta el código del editor en un espacio limpio, como un script; si la última línea es una expresión, muestra su valor."""
     buf = io.StringIO(); old = sys.stdout, sys.stderr; sys.stdout = sys.stderr = buf
     ns = {'__name__': '__main__'}; err = None
@@ -1774,7 +1805,7 @@ def run_user(code):
         err = ''.join(traceback.format_exception(et, ev, tb.tb_next if tb is not None and et is not SyntaxError else tb))
     finally:
         sys.stdout, sys.stderr = old
-    return json.dumps({'out': buf.getvalue()[-20000:], 'err': err, 'figs': _figs()})
+    return json.dumps({'out': buf.getvalue()[-20000:], 'err': err, 'figs': _figs() if figs else _cierra()})
 
 def run_batch(codes_json):
     """Corrección: ejecuta datos + solución de referencia de cada pregunta y devuelve «respuesta»."""
@@ -1797,7 +1828,7 @@ self.onmessage = async (e) => {
   try {
     if (m.t === 'init') { importScripts(m.base + 'pyodide.js'); py = await loadPyodide({indexURL: m.base}); await py.runPythonAsync(m.harness); self.postMessage({t: 'ready'}); }
     else if (m.t === 'pk') { await py.loadPackage(m.pk); await py.runPythonAsync("import io, contextlib\nwith contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):\n    import matplotlib\n    matplotlib.use('Agg')\n    import matplotlib.pyplot, pandas, scipy.stats"); self.postMessage({t: 'done', id: m.id, r: '{}'}); }
-    else if (m.t === 'run') { await py.loadPackagesFromImports(m.code); py.globals.set('_c', m.code); self.postMessage({t: 'done', id: m.id, r: String(await py.runPythonAsync('run_user(_c)'))}); }
+    else if (m.t === 'run') { await py.loadPackagesFromImports(m.code); py.globals.set('_c', m.code); py.globals.set('_f', m.figs !== false); self.postMessage({t: 'done', id: m.id, r: String(await py.runPythonAsync('run_user(_c, _f)'))}); }
     else if (m.t === 'batch') { await py.loadPackagesFromImports(m.codes.join('\n')); py.globals.set('_c', JSON.stringify(m.codes)); self.postMessage({t: 'done', id: m.id, r: String(await py.runPythonAsync('run_batch(_c)'))}); }
   } catch (err) { self.postMessage({t: m.t === 'init' ? 'initerror' : 'error', id: m.id, msg: String(err && err.message || err)}); }
 };
@@ -1839,6 +1870,8 @@ function _pyJob(fn) { const j = PYQ.then(async () => { try { await pyStart(); re
 const pyPrecarga = () => _pyJob(async () => { await _pyCall({t: 'pk', pk: ['numpy', 'pandas', 'scipy', 'matplotlib']}, 300000); return {}; });
 /* código del estudiante: 60 s como máximo (un bucle infinito no bloquea la página: se reinicia Python) */
 const pyRun = code => _pyJob(async () => { const r = await _pyCall({t: 'run', code}, 60000); return r === 'TIMEOUT' ? {timeout: true} : JSON.parse(r); });
+/* corrección: código de un estudiante, sin figuras y con 20 s como máximo */
+const pyRunCorr = code => _pyJob(async () => { const r = await _pyCall({t: 'run', code, figs: false}, 20000); return r === 'TIMEOUT' ? {timeout: true} : JSON.parse(r); });
 const pyBatch = codes => _pyJob(async () => { const r = await _pyCall({t: 'batch', codes}, 300000); return r === 'TIMEOUT' ? {fatal: 'tiempo agotado'} : JSON.parse(r); });
 
 /* ══ app.js — pantallas del estudiante y del profesorado ══ */
@@ -1847,6 +1880,7 @@ const GLOS = [
   ['Orden de las preguntas', 'Las preguntas salen de una en una. Al confirmar una respuesta, o dejarla en blanco, pasas a la siguiente y no puedes volver atrás.'],
   ['Python', 'Puedes programar y ejecutar Python en la propia página (con numpy, pandas, scipy y matplotlib). La primera vez tarda en cargar. Cada ejecución empieza desde cero con lo que haya en el editor.'],
   ['Respuestas', 'Escribe solo el número, redondeado como pide la pregunta. Admite coma o punto decimal. Todas las preguntas valen lo mismo y los errores no restan.'],
+  ['solucion=', 'Termina tu código mostrando el resultado con print(f"solucion={resultado}"). Al corregir se ejecuta tu código y se comprueba que lo que muestra coincide con la respuesta que has escrito.'],
   ['Pausas', 'Si el examen lo permite, al confirmar una respuesta puedes pausar el reloj antes de ver la siguiente pregunta. Puedes cerrar la página y continuar más tarde en este mismo navegador.'],
   ['Si se recarga la página', 'Con una pregunta a la vista, el examen se bloquea hasta que el profesorado escriba su clave en este ordenador, y el tiempo sigue corriendo. En una pausa no se bloquea.'],
   ['Qué queda registrado', 'Tus respuestas, tu código, la hora de cada respuesta y cada vez que la ventana del examen pierde el foco. Todo va en el fichero que entregas; durante el examen no sale nada de este ordenador.'],
@@ -1932,6 +1966,7 @@ function abreExamen(ex) {
     `Tienes <b>${ex.duracionMin} minutos</b> desde que pulses «Comenzar». El reloj sigue corriendo aunque se cierre la página.`,
     `Hay <b>${ex.preguntas.length} preguntas</b> que salen de una en una. Al confirmar una respuesta, o dejarla en blanco, pasas a la siguiente y <b>no puedes volver</b>.`,
     'Cada pregunta trae tus propios datos: tus compañeros tienen números distintos.',
+    'Tu código debe terminar mostrando el resultado con <code>print(f"solucion={resultado}")</code>. Al corregir se ejecuta tu código y se comprueba que lo que muestra coincide con la respuesta que escribes.',
     'Puedes programar y ejecutar Python en la propia página. Todas las preguntas valen lo mismo y los errores no restan.',
     ...(ex.pausas ? ['Al confirmar una respuesta puedes <b>pausar el reloj</b> antes de ver la siguiente pregunta, tantas veces como quieras. Puedes cerrar la página durante la pausa y continuar más tarde en este mismo navegador. Los minutos cuentan solo el tiempo con una pregunta a la vista.'] : []),
     'Si se recarga o se cierra la página con una pregunta a la vista, el examen se bloquea hasta que el profesorado escriba su clave en este ordenador.',
@@ -1968,7 +2003,7 @@ $('btnComenzar').onclick = async () => {
 };
 
 /* ══════════ EXAMEN ══════════ */
-const editorInicial = q => (q.datos ? q.datos + '\n\n' : '') + '# Escribe aquí tu código\n';
+const editorInicial = q => (q.datos ? q.datos + '\n\n' : '') + '# Escribe aquí tu código\n# Al terminar, muestra tu resultado con esta línea (se comprobará al corregir):\n# print(f"solucion={resultado}")\n';
 function muestraPregunta() {
   const n = EX.preguntas.length, k = S.actual;
   if (k >= n) return finaliza('completo');
@@ -2163,7 +2198,8 @@ drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add(
 drop.addEventListener('dragleave', () => drop.classList.remove('pb-sobre'));
 drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('pb-sobre'); corrige([...e.dataTransfer.files].filter(f => /\.json$/i.test(f.name))); });
 
-async function corrigeUno(ex, aula, fname, txt) {
+const COD = {coincide: ['✓', 'coincide'], coincide_sin_formato: ['≈', 'coincide, pero sin «solucion=»'], no_aparece: ['✗', 'la respuesta no aparece en la salida'], error: ['⚠', 'el código da error'], vacio: ['∅', 'código vacío'], blanco: ['', 'en blanco']};
+async function corrigeUno(ex, aula, fname, txt, progreso = () => {}) {
   const n = ex.preguntas.length, r = {fname, apellidos: '', nombre: '', fichero: '', nota: null, aciertos: 0, blancos: 0, avisos: [], error: null, detalle: [], inicio: '', fin: '', durMin: null, salidas: null, segFuera: null, reanudaciones: null, finPor: '', pausas: 0, minPausa: 0};
   let o; try { o = JSON.parse(txt); } catch { r.error = 'No es un JSON válido'; return r; }
   if (o.formato !== FORMATO) { r.error = 'No es un fichero de PracticaBioestadística'; return r; }
@@ -2186,9 +2222,18 @@ async function corrigeUno(ex, aula, fname, txt) {
     const vacia = a.respuesta === null || a.respuesta === undefined || String(a.respuesta).trim() === '';
     const ok = !vacia && esCorrecta(a.respuesta, ref, q.dec);
     if (vacia) r.blancos++; if (ok) r.aciertos++;
-    r.detalle.push({n: k + 1, tema: q.tema, plantilla: q.id, dec: q.dec, respuesta: vacia ? '' : String(a.respuesta), ref, ok, vacia, seg: a.seg ?? '', porTiempo: !!a.porTiempo});
+    /* comprobación del código: se ejecuta lo que había en su editor al confirmar */
+    let cod = estadoCodigo({codigo: a.codigo, datos: q.datos, respuesta: a.respuesta, dec: q.dec});
+    if (cod.estado === 'no_aparece' || cod.estado === 'coincide_sin_formato') {
+      progreso(k + 1);
+      const s = await pyRunCorr(String(a.codigo));
+      if (s.fatal) throw new Error('No se pudo usar Python para ejecutar el código de los estudiantes: ' + s.fatal);
+      cod = estadoCodigo({codigo: a.codigo, datos: q.datos, respuesta: a.respuesta, dec: q.dec, salida: s.out || '', error: s.timeout ? 'tardó más de 20 s' : s.err});
+    }
+    r.detalle.push({n: k + 1, tema: q.tema, plantilla: q.id, dec: q.dec, respuesta: vacia ? '' : String(a.respuesta), ref, ok, vacia, seg: a.seg ?? '', porTiempo: !!a.porTiempo, cod: cod.estado, impreso: cod.impreso});
   }
   r.nota = Math.round(1000 * r.aciertos / n) / 100;
+  r.cod = {}; r.detalle.forEach(d => { r.cod[d.cod] = (r.cod[d.cod] || 0) + 1; });
   return r;
 }
 async function corrige(files) {
@@ -2196,7 +2241,8 @@ async function corrige(files) {
   const ex = PROF.ex, aula = PROF.aula; LOTE = []; $('prTabla').innerHTML = ''; $('prResumen').innerHTML = ''; $('prDescargas').hidden = true;
   for (let i = 0; i < files.length; i++) {
     $('prLoteEstado').innerHTML = `<span class="spin"></span> ${PYESTADO === 'listo' ? 'Corrigiendo' : 'Cargando Python y corrigiendo'} ${i + 1} de ${files.length}: ${esc(files[i].name)}…`;
-    try { LOTE.push(await corrigeUno(ex, aula, files[i].name, await leeFichero(files[i]))); }
+    const est = `${PYESTADO === 'listo' ? 'Corrigiendo' : 'Cargando Python y corrigiendo'} ${i + 1} de ${files.length}: ${esc(files[i].name)}`;
+    try { LOTE.push(await corrigeUno(ex, aula, files[i].name, await leeFichero(files[i]), k => { $('prLoteEstado').innerHTML = `<span class="spin"></span> ${est} · ejecutando su código (pregunta ${k})…`; })); }
     catch (e) { $('prLoteEstado').textContent = e.message; toast(e.message, 8000); return; }
     await sleep(0);
   }
@@ -2210,30 +2256,32 @@ function pintaLote() {
   const ok = LOTE.filter(r => !r.error), notas = ok.map(r => r.nota);
   const media = notas.length ? notas.reduce((a, b) => a + b, 0) / notas.length : 0;
   $('prResumen').innerHTML = `<p class="pb-resumen"><b>${ok.length}</b> corregidos · nota media <b>${nfd(media, 2)}</b> · aprobados <b>${notas.filter(x => x >= 5).length}</b> · con avisos <b>${ok.filter(r => r.avisos.length).length}</b>${LOTE.length - ok.length ? ` · <span class="pb-mal">no válidos ${LOTE.length - ok.length}</span>` : ''}</p>`;
-  $('prTabla').innerHTML = `<table class="pb-tabla"><thead><tr><th>Estudiante</th><th>Nota</th><th>Aciertos</th><th>Blanco</th><th>Tiempo activo</th><th>Salidas de la ventana</th><th>Reanud.</th><th>Avisos</th></tr></thead><tbody>${LOTE.map((r, i) => r.error
-    ? `<tr><td>${esc(r.fname)}</td><td colspan="7" class="pb-mal">${esc(r.error)}</td></tr>`
-    : `<tr class="pb-fila" data-i="${i}" tabindex="0"><td><b>${esc(r.apellidos)}, ${esc(r.nombre)}</b><small>${esc(r.fichero)}</small></td><td class="pb-num"><b>${nfd(r.nota, 2)}</b></td><td class="pb-num">${r.aciertos}</td><td class="pb-num">${r.blancos}</td><td class="pb-num">${r.durMin !== null ? nfd(r.durMin, 1) + ' min' : '—'}${r.finPor === 'tiempo' ? '<small>por tiempo</small>' : ''}${r.pausas ? `<small>${r.pausas} pausa(s), ${nfd(r.minPausa, 0)} min</small>` : ''}</td><td class="pb-num">${r.salidas ?? '—'}${r.segFuera ? `<small>${mmss(r.segFuera)} fuera</small>` : ''}</td><td class="pb-num">${r.reanudaciones || 0}</td><td>${r.avisos.length ? `<span class="pb-aviso">⚠ ${r.avisos.length}</span>` : '<span class="pb-bien">✓</span>'}</td></tr>
-       <tr class="pb-det" id="det${i}" hidden><td colspan="8">${detalleHtml(r)}</td></tr>`).join('')}</tbody></table>`;
+  $('prTabla').innerHTML = `<table class="pb-tabla"><thead><tr><th>Estudiante</th><th>Nota</th><th>Aciertos</th><th>Blanco</th><th>Tiempo activo</th><th>Salidas de la ventana</th><th>Reanud.</th><th>Código</th><th>Avisos</th></tr></thead><tbody>${LOTE.map((r, i) => r.error
+    ? `<tr><td>${esc(r.fname)}</td><td colspan="8" class="pb-mal">${esc(r.error)}</td></tr>`
+    : `<tr class="pb-fila" data-i="${i}" tabindex="0"><td><b>${esc(r.apellidos)}, ${esc(r.nombre)}</b><small>${esc(r.fichero)}</small></td><td class="pb-num"><b>${nfd(r.nota, 2)}</b></td><td class="pb-num">${r.aciertos}</td><td class="pb-num">${r.blancos}</td><td class="pb-num">${r.durMin !== null ? nfd(r.durMin, 1) + ' min' : '—'}${r.finPor === 'tiempo' ? '<small>por tiempo</small>' : ''}${r.pausas ? `<small>${r.pausas} pausa(s), ${nfd(r.minPausa, 0)} min</small>` : ''}</td><td class="pb-num">${r.salidas ?? '—'}${r.segFuera ? `<small>${mmss(r.segFuera)} fuera</small>` : ''}</td><td class="pb-num">${r.reanudaciones || 0}</td><td class="pb-codres">${resumenCod(r)}</td><td>${r.avisos.length ? `<span class="pb-aviso">⚠ ${r.avisos.length}</span>` : '<span class="pb-bien">✓</span>'}</td></tr>
+       <tr class="pb-det" id="det${i}" hidden><td colspan="9">${detalleHtml(r)}</td></tr>`).join('')}</tbody></table>`;
   $$('#prTabla .pb-fila').forEach(tr => { const f = () => { const d = $('det' + tr.dataset.i); d.hidden = !d.hidden; }; tr.onclick = f; tr.onkeydown = e => { if (e.key === 'Enter') f(); }; });
   $('prDescargas').hidden = !ok.length;
 }
 const fmtRef = (x, d) => x === null || x === undefined ? 'error' : nfd(x, d === 0 ? 0 : d + 2);
+const resumenCod = r => ['coincide', 'coincide_sin_formato', 'no_aparece', 'error', 'vacio'].filter(e => r.cod[e]).map(e => `<span class="pb-cod pb-cod-${e}" title="${COD[e][1]}">${COD[e][0]} ${r.cod[e]}</span>`).join(' ') || '—';
 function detalleHtml(r) {
   return (r.avisos.length ? `<ul class="pb-avisos">${r.avisos.map(a => `<li>${esc(a)}</li>`).join('')}</ul>` : '') +
-    `<div class="pb-preguntas">${r.detalle.map(d => `<span class="pb-q ${d.ok ? 'ok' : d.vacia ? 'vac' : 'mal'}" title="Tema ${d.tema} · respuesta ${esc(d.respuesta || 'en blanco')} · solución ${fmtRef(d.ref, d.dec)} · ${d.seg} s"><b>P${d.n}</b>${esc(d.respuesta || '—')}<small>${fmtRef(d.ref, d.dec)}</small></span>`).join('')}</div>`;
+    `<div class="pb-preguntas">${r.detalle.map(d => `<span class="pb-q ${d.ok ? 'ok' : d.vacia ? 'vac' : 'mal'}" title="Tema ${d.tema} · respuesta ${esc(d.respuesta || 'en blanco')} · solución ${fmtRef(d.ref, d.dec)} · ${d.seg} s"><b>P${d.n}</b>${esc(d.respuesta || '—')}<small>${fmtRef(d.ref, d.dec)}</small>${d.cod !== 'blanco' ? `<i class="pb-cod pb-cod-${d.cod}" title="Código: ${COD[d.cod][1]}${d.impreso !== null ? ' · imprimió solucion=' + d.impreso : ''}">${COD[d.cod][0]} código</i>` : ''}</span>`).join('')}</div>
+    <p class="help pb-leyenda">Código: ✓ coincide · ≈ coincide, pero sin «solucion=» · ✗ la respuesta no aparece en la salida · ⚠ el código da error · ∅ código vacío. No cambia la nota.</p>`;
 }
 const fechaCsv = s => s ? new Date(s).toLocaleString('es-ES') : '';
 $('btnCsvNotas').onclick = () => {
   const ok = LOTE.filter(r => !r.error), n = PROF.ex.preguntas.length;
-  const cab = ['Apellidos', 'Nombre', 'Fichero', 'Nota', 'Aciertos', 'En blanco', ...Array.from({length: n}, (_, k) => 'P' + (k + 1)), 'Inicio', 'Fin', 'Tiempo activo (min)', 'Pausas', 'Minutos en pausa', 'Fin por', 'Salidas de la ventana', 'Segundos fuera', 'Reanudaciones', 'Avisos'];
-  const filas = ok.map(r => [r.apellidos, r.nombre, r.fichero, nfd(r.nota, 2), r.aciertos, r.blancos, ...r.detalle.map(d => d.vacia ? '-' : d.ok ? 1 : 0), fechaCsv(r.inicio), fechaCsv(r.fin), r.durMin !== null ? nfd(r.durMin, 1) : '', r.pausas, nfd(r.minPausa, 1), r.finPor, r.salidas ?? '', r.segFuera ?? '', r.reanudaciones || 0, r.avisos.join(' | ')]);
-  LOTE.filter(r => r.error).forEach(r => filas.push(['', '', r.fname, '', '', '', ...Array(n).fill(''), '', '', '', '', '', '', '', '', '', 'NO VÁLIDO: ' + r.error]));
+  const cab = ['Apellidos', 'Nombre', 'Fichero', 'Nota', 'Aciertos', 'En blanco', ...Array.from({length: n}, (_, k) => 'P' + (k + 1)), 'Inicio', 'Fin', 'Tiempo activo (min)', 'Pausas', 'Minutos en pausa', 'Fin por', 'Salidas de la ventana', 'Segundos fuera', 'Reanudaciones', 'Código: coincide', 'Código: coincide sin solucion=', 'Código: no aparece en la salida', 'Código: da error', 'Código: vacío', 'Avisos'];
+  const filas = ok.map(r => [r.apellidos, r.nombre, r.fichero, nfd(r.nota, 2), r.aciertos, r.blancos, ...r.detalle.map(d => d.vacia ? '-' : d.ok ? 1 : 0), fechaCsv(r.inicio), fechaCsv(r.fin), r.durMin !== null ? nfd(r.durMin, 1) : '', r.pausas, nfd(r.minPausa, 1), r.finPor, r.salidas ?? '', r.segFuera ?? '', r.reanudaciones || 0, r.cod.coincide || 0, r.cod.coincide_sin_formato || 0, r.cod.no_aparece || 0, r.cod.error || 0, r.cod.vacio || 0, r.avisos.join(' | ')]);
+  LOTE.filter(r => r.error).forEach(r => filas.push(['', '', r.fname, '', '', '', ...Array(n).fill(''), '', '', '', '', '', '', '', '', '', '', '', '', '', '', 'NO VÁLIDO: ' + r.error]));
   dl(`notas_${PROF.ex.id}.csv`, csvDe(cab, filas), 'text/csv;charset=utf-8');
 };
 $('btnCsvDetalle').onclick = () => {
   const filas = [];
-  LOTE.filter(r => !r.error).forEach(r => r.detalle.forEach(d => filas.push([r.apellidos, r.nombre, d.n, d.tema, d.plantilla, d.respuesta, fmtRef(d.ref, d.dec), d.vacia ? 'en blanco' : d.ok ? 1 : 0, d.seg, d.porTiempo ? 'sí' : ''])));
-  dl(`detalle_${PROF.ex.id}.csv`, csvDe(['Apellidos', 'Nombre', 'Pregunta', 'Tema', 'Plantilla', 'Respuesta', 'Solución', 'Correcta', 'Segundos', 'Por tiempo'], filas), 'text/csv;charset=utf-8');
+  LOTE.filter(r => !r.error).forEach(r => r.detalle.forEach(d => filas.push([r.apellidos, r.nombre, d.n, d.tema, d.plantilla, d.respuesta, fmtRef(d.ref, d.dec), d.vacia ? 'en blanco' : d.ok ? 1 : 0, d.seg, d.porTiempo ? 'sí' : '', d.cod === 'blanco' ? '' : COD[d.cod][1], d.impreso ?? ''])));
+  dl(`detalle_${PROF.ex.id}.csv`, csvDe(['Apellidos', 'Nombre', 'Pregunta', 'Tema', 'Plantilla', 'Respuesta', 'Solución', 'Correcta', 'Segundos', 'Por tiempo', 'Comprobación del código', 'Valor impreso (solucion=)'], filas), 'text/csv;charset=utf-8');
 };
 
 /* ── vista previa con soluciones ── */
