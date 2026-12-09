@@ -65,6 +65,5 @@ python3 tests/e2e.py   # Chromium + Pyodide local: examen completo, recarga, fin
 ## Autoría
 
 Fernando Borrás Rocher (Universidad Miguel Hernández de Elche) · ORCID [0000-0002-5519-4573](https://orcid.org/0000-0002-5519-4573).
-Las preguntas siguen los temas impartidos en Bioestadística (1964) del Grado en Medicina de la UMH. El motor de datos por semilla procede de [BioPyIA](https://fborrasumh.github.io/biopyia/).
 
 Licencia MIT.
