@@ -463,6 +463,10 @@ h3.pb-h3{display:block;margin:0;font:700 16px var(--display)}
 .pb-cod-coincide{color:var(--forjado)}.pb-cod-coincide_sin_formato{color:#1F6FB2}.pb-cod-no_aparece{color:var(--aviso)}.pb-cod-error{color:#8A3617}.pb-cod-vacio{color:var(--gris)}
 .pb-codres{white-space:nowrap}.pb-leyenda{margin-top:8px}
 .pb-grid .card{min-width:0;max-width:100%;box-sizing:border-box}.pb-grid .pb-datos,.pb-grid .pb-editor,.pb-grid .pb-out{max-width:100%}
+.pb-ampliar{font:600 12px var(--texto);background:transparent;color:#C3D3E2;border:1px solid rgba(255,255,255,.25);border-radius:8px;padding:4px 8px;cursor:pointer;white-space:nowrap}
+.pb-ampliar:hover,.pb-ampliar:focus-visible{background:rgba(255,255,255,.12);color:#fff}
+#mConfTxt .field{max-width:220px}
+@media (max-width:640px){.pb-barra .pb-tit{display:none}.pb-barra{gap:6px;justify-content:flex-end}.pb-reloj{font-size:13px;padding:3px 7px}.pb-ampliar{padding:3px 6px;font-size:11px}.logo span:last-child{display:none}}
 </style></head>
 <body>
 <svg style="display:none" aria-hidden="true">
@@ -1883,6 +1887,7 @@ const GLOS = [
   ['Respuestas', 'Escribe solo el número, redondeado como pide la pregunta. Admite coma o punto decimal. Todas las preguntas valen lo mismo y los errores no restan.'],
   ['solucion=', 'Termina tu código mostrando el resultado con print(f"solucion={resultado}"). Al corregir se ejecuta tu código y se comprueba que lo que muestra coincide con la respuesta que has escrito.'],
   ['Pausas', 'Si el examen lo permite, al confirmar una respuesta puedes pausar el reloj antes de ver la siguiente pregunta. Puedes cerrar la página y continuar más tarde en este mismo navegador.'],
+  ['Ampliar el tiempo', 'Junto al reloj está el botón «+ tiempo». Solo funciona con la clave del profesorado, que indica cuántos minutos se añaden; queda registrado en el fichero.'],
   ['Si se recarga la página', 'Con una pregunta a la vista, el examen se bloquea hasta que el profesorado escriba su clave en este ordenador, y el tiempo sigue corriendo. En una pausa no se bloquea.'],
   ['Qué queda registrado', 'Tus respuestas, tu código, la hora de cada respuesta y cada vez que la ventana del examen pierde el foco. Todo va en el fichero que entregas; durante el examen no sale nada de este ordenador.'],
   ['La nota', 'No se calcula en tu ordenador: la calcula el profesorado al corregir, volviendo a generar tus datos y sus soluciones.']
@@ -1907,9 +1912,10 @@ function pintaBarra() {
   const exam = enExamen();
   $('btnProf').hidden = exam; $('goHome').disabled = exam;
   let h = '';
-  if (exam && S.estado === 'curso' && PANT === 'pExamen') h = `<span class="pb-tit">Pregunta ${Math.min(S.actual + 1, EX.preguntas.length)} de ${EX.preguntas.length}</span><span class="pb-reloj" id="reloj"></span>`;
-  else if (EX && (PANT === 'pIdent' || PANT === 'pBloqueo' || PANT === 'pFin' || PANT === 'pPausa')) h = `<span class="pb-tit">${esc(EX.titulo)} · ${esc(EX.curso)}</span>` + (PANT === 'pBloqueo' || PANT === 'pPausa' ? '<span class="pb-reloj" id="reloj"></span>' : '');
+  if (exam && S.estado === 'curso' && PANT === 'pExamen') h = `<span class="pb-tit">Pregunta ${Math.min(S.actual + 1, EX.preguntas.length)} de ${EX.preguntas.length}</span><span class="pb-reloj" id="reloj"></span><button class="pb-ampliar" id="btnAmpliar" type="button" title="Ampliar el tiempo de este examen (clave del profesorado)">+ tiempo</button>`;
+  else if (EX && (PANT === 'pIdent' || PANT === 'pBloqueo' || PANT === 'pFin' || PANT === 'pPausa')) h = `<span class="pb-tit">${esc(EX.titulo)} · ${esc(EX.curso)}</span>` + (PANT === 'pBloqueo' || PANT === 'pPausa' ? '<span class="pb-reloj" id="reloj"></span><button class="pb-ampliar" id="btnAmpliar" type="button" title="Ampliar el tiempo de este examen (clave del profesorado)">+ tiempo</button>' : '');
   $('pbBarra').innerHTML = h;
+  if ($('btnAmpliar')) $('btnAmpliar').onclick = ampliaTiempo;
   $('progBar').style.width = exam ? (100 * S.actual / EX.preguntas.length) + '%' : '0%';
   pintaPy(); tic();
 }
@@ -1998,7 +2004,7 @@ $('btnComenzar').onclick = async () => {
   if (!si) return;
   const t0 = ahora();
   S = {v: 1, examen: EX.id, apellidos: ape, nombre: nom, fichero: fich, semilla: semillaExamen(EX, aula, ape, nom), inicio: t0, limite: t0 + EX.duracionMin * 60000,
-    actual: 0, qN: -1, qMostrada: null, borrador: {codigo: '', respuesta: ''}, resp: [], eventos: [], estado: 'curso', reanudaciones: 0, segFuera: 0, salidas: 0, pausas: 0, segPausa: 0, pausaDesde: null};
+    actual: 0, qN: -1, qMostrada: null, borrador: {codigo: '', respuesta: ''}, resp: [], eventos: [], estado: 'curso', reanudaciones: 0, segFuera: 0, salidas: 0, pausas: 0, segPausa: 0, pausaDesde: null, minAmpliados: 0};
   evento('inicio'); guardaS();
   muestraPregunta();
 };
@@ -2088,6 +2094,30 @@ $('btnContinuar').onclick = () => {
   muestraPregunta();
 };
 
+/* ── ampliar el tiempo con la clave del profesorado ── */
+async function ampliaTiempo() {
+  if (!S || !enExamen() || OCUPADO) return;
+  const restante = S.limite - (S.estado === 'pausa' ? S.pausaDesde : ahora());
+  let min = 0;
+  const ok = await confirma({titulo: 'Ampliar el tiempo del examen', si: 'Ampliar', campo: 'Clave del profesorado',
+    html: `<p>Examen de <b>${esc(S.apellidos)}, ${esc(S.nombre)}</b>. ${restante > 0 ? `Le quedan ${hms(restante)}.` : 'El tiempo se ha agotado.'}</p>
+      <div class="field"><label for="ampMin">Minutos que se añaden</label><input type="number" id="ampMin" min="1" max="240" step="1" value="10" inputmode="numeric"></div>
+      <p class="help">Queda registrado en el fichero del estudiante.</p>`,
+    valida: async v => {
+      min = Math.round(+$('ampMin').value);
+      if (!(min >= 1 && min <= 240)) return 'Escribe entre 1 y 240 minutos';
+      return (await compruebaProf(EX, v)) || 'Clave incorrecta';
+    }});
+  if (!ok) return;
+  /* si ya se había agotado, el nuevo límite cuenta desde ahora */
+  const base = S.estado === 'pausa' ? S.pausaDesde : ahora();
+  S.limite = Math.max(S.limite, base) + min * 60000;
+  S.minAmpliados = (S.minAmpliados || 0) + min; evento('ampliacion', min); guardaS();
+  if (S.estado === 'pausa') pintaPausa();
+  if (PANT === 'pBloqueo') $('btnReanuda').innerHTML = '<svg class="i"><use href="#i-play"/></svg>Reanudar';
+  tic(); toast(`Tiempo ampliado en ${min} min`);
+}
+
 /* ── reloj ── */
 function tic() {
   if (!S || !enExamen()) return;
@@ -2126,7 +2156,7 @@ async function construyeEntrega() {
     examen: {id: EX.id, titulo: EX.titulo, curso: EX.curso, duracionMin: EX.duracionMin},
     estudiante: {apellidos: S.apellidos, nombre: S.nombre, fichero: S.fichero}, semilla: S.semilla,
     inicio: iso(S.inicio), limite: iso(S.limite), fin: iso(S.fin), finPor: S.finPor, reanudaciones: S.reanudaciones,
-    resumen: {respondidas: resp, enBlanco: vistas - resp, sinVer: preg.length - vistas, salidasVentana: S.salidas, segundosFuera: S.segFuera, pausas: S.pausas || 0, segundosPausa: S.segPausa || 0},
+    resumen: {respondidas: resp, enBlanco: vistas - resp, sinVer: preg.length - vistas, salidasVentana: S.salidas, segundosFuera: S.segFuera, pausas: S.pausas || 0, segundosPausa: S.segPausa || 0, minutosAmpliados: S.minAmpliados || 0},
     preguntas: preg, eventos: S.eventos};
   return JSON.stringify(await sella(EX, obj), null, 1);
 }
@@ -2201,19 +2231,19 @@ drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('
 
 const COD = {coincide: ['✓', 'coincide'], coincide_sin_formato: ['≈', 'coincide, pero sin «solucion=»'], no_aparece: ['✗', 'la respuesta no aparece en la salida'], error: ['⚠', 'el código da error'], vacio: ['∅', 'código vacío'], blanco: ['', 'en blanco']};
 async function corrigeUno(ex, aula, fname, txt, progreso = () => {}) {
-  const n = ex.preguntas.length, r = {fname, apellidos: '', nombre: '', fichero: '', nota: null, aciertos: 0, blancos: 0, avisos: [], error: null, detalle: [], inicio: '', fin: '', durMin: null, salidas: null, segFuera: null, reanudaciones: null, finPor: '', pausas: 0, minPausa: 0};
+  const n = ex.preguntas.length, r = {fname, apellidos: '', nombre: '', fichero: '', nota: null, aciertos: 0, blancos: 0, avisos: [], error: null, detalle: [], inicio: '', fin: '', durMin: null, salidas: null, segFuera: null, reanudaciones: null, finPor: '', pausas: 0, minPausa: 0, minAmpl: 0};
   let o; try { o = JSON.parse(txt); } catch { r.error = 'No es un JSON válido'; return r; }
   if (o.formato !== FORMATO) { r.error = 'No es un fichero de PracticaBioestadística'; return r; }
   if (!o.examen || o.examen.id !== ex.id) { r.error = `Es de otro examen (${o.examen && o.examen.id})`; return r; }
   const e = o.estudiante || {}; Object.assign(r, {apellidos: e.apellidos || '', nombre: e.nombre || '', fichero: e.fichero || '', inicio: o.inicio || '', fin: o.fin || '', finPor: o.finPor || '', reanudaciones: o.reanudaciones ?? 0});
-  if (o.resumen) { r.salidas = o.resumen.salidasVentana; r.segFuera = o.resumen.segundosFuera; r.pausas = o.resumen.pausas || 0; r.minPausa = Math.round((o.resumen.segundosPausa || 0) / 0.6) / 100; }
+  if (o.resumen) { r.salidas = o.resumen.salidasVentana; r.segFuera = o.resumen.segundosFuera; r.pausas = o.resumen.pausas || 0; r.minPausa = Math.round((o.resumen.segundosPausa || 0) / 0.6) / 100; r.minAmpl = o.resumen.minutosAmpliados || 0; }
   if (o.inicio && o.fin) r.durMin = Math.round((Date.parse(o.fin) - Date.parse(o.inicio)) / 600) / 100 - r.minPausa;   // tiempo activo (sin pausas)
   if (!(await selloValido(ex, o))) r.avisos.push('Sello no válido: el fichero se ha modificado');
   if (nombreFichero(r.apellidos, r.nombre) !== r.fichero) r.avisos.push('El nombre de fichero interno no corresponde a los apellidos y el nombre');
   if (fname.replace(/\s*\(\d+\)(?=\.json$)/i, '') !== r.fichero) r.avisos.push(`El fichero se entregó con otro nombre (${fname})`);
   const semilla = semillaExamen(ex, aula, r.apellidos, r.nombre);
   if (o.semilla !== semilla) r.avisos.push('Sus datos no corresponden a este nombre y este código del aula');
-  if (r.durMin !== null && r.durMin > ex.duracionMin + 1) r.avisos.push(`Duración de ${nfd(r.durMin, 1)} min, mayor que la del examen`);
+  if (r.durMin !== null && r.durMin > ex.duracionMin + r.minAmpl + 1) r.avisos.push(`Duración de ${nfd(r.durMin, 1)} min, mayor que la del examen${r.minAmpl ? ` más la ampliación (${r.minAmpl} min)` : ''}`);
   const {qs, refs, errores} = await solucionesDe(ex, semilla);
   const preg = Array.isArray(o.preguntas) ? o.preguntas : [];
   for (let k = 0; k < n; k++) {
@@ -2259,7 +2289,7 @@ function pintaLote() {
   $('prResumen').innerHTML = `<p class="pb-resumen"><b>${ok.length}</b> corregidos · nota media <b>${nfd(media, 2)}</b> · aprobados <b>${notas.filter(x => x >= 5).length}</b> · con avisos <b>${ok.filter(r => r.avisos.length).length}</b>${LOTE.length - ok.length ? ` · <span class="pb-mal">no válidos ${LOTE.length - ok.length}</span>` : ''}</p>`;
   $('prTabla').innerHTML = `<table class="pb-tabla"><thead><tr><th>Estudiante</th><th>Nota</th><th>Aciertos</th><th>Blanco</th><th>Tiempo activo</th><th>Salidas de la ventana</th><th>Reanud.</th><th>Código</th><th>Avisos</th></tr></thead><tbody>${LOTE.map((r, i) => r.error
     ? `<tr><td>${esc(r.fname)}</td><td colspan="8" class="pb-mal">${esc(r.error)}</td></tr>`
-    : `<tr class="pb-fila" data-i="${i}" tabindex="0"><td><b>${esc(r.apellidos)}, ${esc(r.nombre)}</b><small>${esc(r.fichero)}</small></td><td class="pb-num"><b>${nfd(r.nota, 2)}</b></td><td class="pb-num">${r.aciertos}</td><td class="pb-num">${r.blancos}</td><td class="pb-num">${r.durMin !== null ? nfd(r.durMin, 1) + ' min' : '—'}${r.finPor === 'tiempo' ? '<small>por tiempo</small>' : ''}${r.pausas ? `<small>${r.pausas} pausa(s), ${nfd(r.minPausa, 0)} min</small>` : ''}</td><td class="pb-num">${r.salidas ?? '—'}${r.segFuera ? `<small>${mmss(r.segFuera)} fuera</small>` : ''}</td><td class="pb-num">${r.reanudaciones || 0}</td><td class="pb-codres">${resumenCod(r)}</td><td>${r.avisos.length ? `<span class="pb-aviso">⚠ ${r.avisos.length}</span>` : '<span class="pb-bien">✓</span>'}</td></tr>
+    : `<tr class="pb-fila" data-i="${i}" tabindex="0"><td><b>${esc(r.apellidos)}, ${esc(r.nombre)}</b><small>${esc(r.fichero)}</small></td><td class="pb-num"><b>${nfd(r.nota, 2)}</b></td><td class="pb-num">${r.aciertos}</td><td class="pb-num">${r.blancos}</td><td class="pb-num">${r.durMin !== null ? nfd(r.durMin, 1) + ' min' : '—'}${r.finPor === 'tiempo' ? '<small>por tiempo</small>' : ''}${r.pausas ? `<small>${r.pausas} pausa(s), ${nfd(r.minPausa, 0)} min</small>` : ''}${r.minAmpl ? `<small>+${r.minAmpl} min ampliados</small>` : ''}</td><td class="pb-num">${r.salidas ?? '—'}${r.segFuera ? `<small>${mmss(r.segFuera)} fuera</small>` : ''}</td><td class="pb-num">${r.reanudaciones || 0}</td><td class="pb-codres">${resumenCod(r)}</td><td>${r.avisos.length ? `<span class="pb-aviso">⚠ ${r.avisos.length}</span>` : '<span class="pb-bien">✓</span>'}</td></tr>
        <tr class="pb-det" id="det${i}" hidden><td colspan="9">${detalleHtml(r)}</td></tr>`).join('')}</tbody></table>`;
   $$('#prTabla .pb-fila').forEach(tr => { const f = () => { const d = $('det' + tr.dataset.i); d.hidden = !d.hidden; }; tr.onclick = f; tr.onkeydown = e => { if (e.key === 'Enter') f(); }; });
   $('prDescargas').hidden = !ok.length;
@@ -2274,9 +2304,9 @@ function detalleHtml(r) {
 const fechaCsv = s => s ? new Date(s).toLocaleString('es-ES') : '';
 $('btnCsvNotas').onclick = () => {
   const ok = LOTE.filter(r => !r.error), n = PROF.ex.preguntas.length;
-  const cab = ['Apellidos', 'Nombre', 'Fichero', 'Nota', 'Aciertos', 'En blanco', ...Array.from({length: n}, (_, k) => 'P' + (k + 1)), 'Inicio', 'Fin', 'Tiempo activo (min)', 'Pausas', 'Minutos en pausa', 'Fin por', 'Salidas de la ventana', 'Segundos fuera', 'Reanudaciones', 'Código: coincide', 'Código: coincide sin solucion=', 'Código: no aparece en la salida', 'Código: da error', 'Código: vacío', 'Avisos'];
-  const filas = ok.map(r => [r.apellidos, r.nombre, r.fichero, nfd(r.nota, 2), r.aciertos, r.blancos, ...r.detalle.map(d => d.vacia ? '-' : d.ok ? 1 : 0), fechaCsv(r.inicio), fechaCsv(r.fin), r.durMin !== null ? nfd(r.durMin, 1) : '', r.pausas, nfd(r.minPausa, 1), r.finPor, r.salidas ?? '', r.segFuera ?? '', r.reanudaciones || 0, r.cod.coincide || 0, r.cod.coincide_sin_formato || 0, r.cod.no_aparece || 0, r.cod.error || 0, r.cod.vacio || 0, r.avisos.join(' | ')]);
-  LOTE.filter(r => r.error).forEach(r => filas.push(['', '', r.fname, '', '', '', ...Array(n).fill(''), '', '', '', '', '', '', '', '', '', '', '', '', '', '', 'NO VÁLIDO: ' + r.error]));
+  const cab = ['Apellidos', 'Nombre', 'Fichero', 'Nota', 'Aciertos', 'En blanco', ...Array.from({length: n}, (_, k) => 'P' + (k + 1)), 'Inicio', 'Fin', 'Tiempo activo (min)', 'Minutos ampliados', 'Pausas', 'Minutos en pausa', 'Fin por', 'Salidas de la ventana', 'Segundos fuera', 'Reanudaciones', 'Código: coincide', 'Código: coincide sin solucion=', 'Código: no aparece en la salida', 'Código: da error', 'Código: vacío', 'Avisos'];
+  const filas = ok.map(r => [r.apellidos, r.nombre, r.fichero, nfd(r.nota, 2), r.aciertos, r.blancos, ...r.detalle.map(d => d.vacia ? '-' : d.ok ? 1 : 0), fechaCsv(r.inicio), fechaCsv(r.fin), r.durMin !== null ? nfd(r.durMin, 1) : '', r.minAmpl, r.pausas, nfd(r.minPausa, 1), r.finPor, r.salidas ?? '', r.segFuera ?? '', r.reanudaciones || 0, r.cod.coincide || 0, r.cod.coincide_sin_formato || 0, r.cod.no_aparece || 0, r.cod.error || 0, r.cod.vacio || 0, r.avisos.join(' | ')]);
+  LOTE.filter(r => r.error).forEach(r => filas.push(['', '', r.fname, '', '', '', ...Array(n).fill(''), '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', 'NO VÁLIDO: ' + r.error]));
   dl(`notas_${PROF.ex.id}.csv`, csvDe(cab, filas), 'text/csv;charset=utf-8');
 };
 $('btnCsvDetalle').onclick = () => {

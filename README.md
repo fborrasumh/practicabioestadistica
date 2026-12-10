@@ -14,6 +14,7 @@ Para abrir directamente un examen: `?examen=ord-2026-27`.
 - Su código debe terminar mostrando el resultado con `print(f"solucion={resultado}")`. Al corregir se comprueba que lo que muestra coincide con la respuesta escrita.
 - Tiene **120 minutos** de tiempo activo. Si el tiempo se acaba, el examen se cierra con lo que tuviera respondido.
 - **Pausas** (si el examen las permite: `pausas: true`): al confirmar una respuesta puede elegir «Confirmar y pausar el reloj». El tiempo se detiene antes de que vea la pregunta siguiente. No hay límite de pausas y se reanuda sin clave, incluso después de cerrar la página, siempre en el mismo navegador.
+- **Ampliar el tiempo**: junto al reloj hay un botón «+ tiempo» que solo funciona con la clave del profesorado, que indica cuántos minutos añadir (de 1 a 240). Está disponible durante el examen, en la pausa y en la pantalla de bloqueo, también cuando el tiempo ya se ha agotado (entonces los minutos cuentan desde ese momento). Queda registrado en el fichero y la corrección lo tiene en cuenta al revisar la duración.
 - Si **recarga o cierra la página con una pregunta a la vista**, el examen se bloquea hasta que el profesorado escribe su clave en ese ordenador. El reloj no se detiene.
 - Al terminar se descarga `APELLIDOS_NOMBRE.json`, en mayúsculas, sin tildes ni ñ y con `_` en lugar de los espacios. Por ejemplo, «García Peña, José María» da `GARCIA_PENA_JOSE_MARIA.json`.
 
@@ -21,7 +22,7 @@ Para abrir directamente un examen: `?examen=ord-2026-27`.
 - **Corrección en lote**: arrastra los ficheros JSON. La app regenera el examen de cada estudiante, calcula las soluciones con Python y compara sus respuestas con una tolerancia que depende de los decimales pedidos. Todas las preguntas valen lo mismo y los errores no restan.
 - **Comprobación del código** (no cambia la nota): se ejecuta el código que el estudiante tenía en el editor al confirmar cada pregunta y se marca si *coincide*, *coincide pero sin «solucion=»*, si *la respuesta no aparece en la salida*, si *el código da error* (o tarda más de 20 s) o si el *código está vacío*. Se ve en cada pregunta, en una columna de resumen y en los dos CSV.
 - **Notas en CSV** (se abre en Excel) con una columna por pregunta. Hay además un CSV de detalle por pregunta con la respuesta del estudiante y la solución.
-- **Avisos** por estudiante: sello no válido (fichero editado), fichero renombrado, entregas duplicadas, datos que no corresponden al nombre y al código del aula, enunciados que no coinciden y tiempo activo superior al del examen. También se muestran las salidas de la ventana, las reanudaciones y las pausas (número y minutos).
+- **Avisos** por estudiante: sello no válido (fichero editado), fichero renombrado, entregas duplicadas, datos que no corresponden al nombre y al código del aula, enunciados que no coinciden y tiempo activo superior al del examen más las ampliaciones. También se muestran las salidas de la ventana, las reanudaciones y las pausas (número y minutos).
 - **Vista previa** del examen de cualquier estudiante, con las soluciones, para revisar las preguntas antes del examen y atender las revisiones.
 
 ## Banco de preguntas y reparto
